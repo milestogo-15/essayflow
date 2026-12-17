@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" data-showcase>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Essay Flow — long essays as maps</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌳</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- HOME -->
+  <div id="home" class="view" hidden>
+    <div class="cloud c1"></div><div class="cloud c2"></div>
+    <div class="hills" aria-hidden="true">
+      <svg viewBox="0 0 1440 220" preserveAspectRatio="none">
+        <path d="M0,120 C240,40 420,60 640,110 C860,160 1080,70 1440,100 L1440,220 L0,220 Z" fill="#b9dd9c"/>
+        <path d="M0,170 C300,110 560,150 820,170 C1080,190 1260,130 1440,150 L1440,220 L0,220 Z" fill="#94c773"/>
+        <g fill="#4f8a3a"><circle cx="1180" cy="78" r="30"/><circle cx="1210" cy="92" r="24"/><circle cx="1155" cy="96" r="22"/></g>
+        <rect x="1176" y="104" width="8" height="30" fill="#8a5a33"/>
+        <g fill="#3f7a2e"><circle cx="210" cy="92" r="22"/><circle cx="232" cy="102" r="17"/></g>
+        <rect x="208" y="108" width="6" height="22" fill="#8a5a33"/>
+      </svg>
+    </div>
+    <header class="home-head">
+      <div class="brand">Essay<span>Flow</span></div>
+      <p class="tag">Long essays and open-source projects, drawn as friendly maps — so you never lose track of <em>who</em> (or what) is who, or <em>how</em> one step leads to the next. No tech background needed.</p>
+      <p class="tag">Pick a map below to explore it.</p>
+    </header>
+
+    <section class="card-panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="url" role="tab">Link</button>
+        <button class="tab" data-tab="text" role="tab">Paste text</button>
+      </div>
+      <form id="form-url" class="pane">
+        <input id="in-url" type="url" placeholder="An Aeon essay (aeon.co/essays/…) or a GitHub project (github.com/owner/project)" required />
+        <button class="primary" type="submit">Map it</button>
+      </form>
+      <form id="form-text" class="pane" hidden>
+        <div class="row2">
+          <input id="in-title" placeholder="Title" />
+          <input id="in-author" placeholder="Author" />
+        </div>
+        <textarea id="in-text" rows="9" placeholder="Paste the essay. Leave a blank line between paragraphs." required></textarea>
+        <button class="primary" type="submit">Map this text</button>
+      </form>
+      <div id="status" class="status" hidden></div>
+    </section>
+
+    <section>
+      <h2 class="shelf-title">Maps</h2>
+      <div id="library" class="library"></div>
+    </section>
+  </div>
+
+  <!-- MAP -->
+  <div id="map" class="view" hidden>
+    <header class="map-head">
+      <div class="map-head-row">
+        <a href="#/" class="back" title="All maps">←</a>
+        <div class="titles">
+          <h1 id="m-title"></h1>
+          <div id="m-byline" class="byline"></div>
+        </div>
+        <div id="viewtog" class="viewtog" hidden><button data-view="uc">🎬 Use cases</button><button data-view="flow" class="on">Step by step</button><button data-view="arch">Architecture</button></div>
+        <div class="tools">
+          <input id="search" type="search" placeholder="Find in map…  ( / )" />
+          <button id="btn-walk" class="primary small" title="Walk through the argument one step at a time (W)">▶ Walk through</button>
+          <button id="btn-compact" class="ghost small" title="Hide detail text on cards (C)">Compact</button>
+          <div class="zoom">
+            <button id="zoom-out" class="ghost small" title="Zoom out (−)">−</button>
+            <span id="zoom-val">100%</span>
+            <button id="zoom-in" class="ghost small" title="Zoom in (+)">+</button>
+          </div>
+        </div>
+      </div>
+      <div class="thesis-bar">
+        <div><b id="l-thesis">Thesis</b> <span id="m-thesis"></span></div>
+        <div><b id="l-question">Asks</b> <span id="m-question"></span></div>
+      </div>
+      <nav id="m-sections" class="section-nav"></nav>
+    </header>
+
+    <div class="map-body">
+      <aside class="side">
+        <div class="side-tabs">
+          <button class="stab active" data-stab="cast">Who's who</button>
+          <button class="stab" data-stab="concepts">Key ideas</button>
+        </div>
+        <p class="side-hint" id="side-hint">Hover a name to see every step it appears in. Click to pin. A <i class="dot"></i> means they're in the steps on screen right now.</p>
+        <div id="cast" class="side-list"></div>
+        <div id="concepts" class="side-list" hidden></div>
+        <div class="legend" id="legend"></div>
+      </aside>
+
+      <main id="canvas" class="canvas">
+        <div id="stage" class="stage">
+          <svg id="edges" class="edges"></svg>
+          <div id="labels" class="labels"></div>
+          <div id="flow" class="flow"></div>
+        </div>
+      </main>
+
+      <main id="uc" class="uc" hidden><div id="uc-body" class="uc-body"></div></main>
+
+      <main id="arch" class="canvas arch" hidden>
+        <div id="arch-stage" class="stage arch-stage">
+          <svg id="arch-edges" class="edges"></svg>
+          <div id="arch-labels" class="labels"></div>
+          <div id="arch-flow" class="arch-flow"></div>
+        </div>
+      </main>
+
+      <aside id="drawer" class="drawer" hidden>
+        <button class="drawer-close" id="drawer-close" title="Close (Esc)">×</button>
+        <div id="drawer-body"></div>
+      </aside>
+    </div>
+
+    <div id="walker" class="walker" hidden>
+      <button id="walk-prev" class="ghost small">← Back</button>
+      <span id="walk-pos"></span>
+      <button id="walk-next" class="primary small">Next →</button>
+      <button id="walk-exit" class="ghost small">Done</button>
+    </div>
+    <div id="pinbar" class="pinbar" hidden></div>
+  </div>
+
+  <div id="tip" class="tip" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
