@@ -1,4 +1,4 @@
-// Essay Flow — front end. No framework: a small router, a library, and the interactive map.
+// Repoeasy — front end. No framework: a small router, a library, and the interactive map.
 import { renderUsecases, stopUsecases, ucKey } from './usecases.js';
 import { ensureGlossary, startGlossary, stopGlossary } from './glossary.js';
 import { addAvailable, openProject, planSteps, newMap, runStep, parseRepo, explainError, MAX_PARTS } from './add.js';
@@ -87,7 +87,7 @@ async function showHome() {
   teardownMap();
   $('#map').hidden = true;
   $('#home').hidden = false;
-  document.title = 'Essay Flow';
+  document.title = 'Repoeasy';
   await drawLibrary();
 }
 async function drawLibrary() {
@@ -310,7 +310,7 @@ addAvailable().then((ok) => {
   if (!ok) {
     B = null; $('#crumbs').hidden = true;
     const there = $('#add').dataset.claude;                    // the copy of this page that runs inside Claude
-    if (!window.claude && there) $('#add-note').replaceChildren('Claude reads the code and draws the map, so this part runs inside Claude. You need to be signed in, and it uses your own Claude usage.', h('br'), h('a', { class: 'go-claude', href: there, target: '_blank', rel: 'noopener' }, 'Add a project in Claude ↗'));
+    if (!window.claude && there) $('#add-note').replaceChildren('The maps below are open to everyone, with no account. Making a new one needs a Claude account, because Claude reads the code for you.', h('br'), h('a', { class: 'go-claude', href: there, target: '_blank', rel: 'noopener' }, 'Make a map in Claude ↗'));
     else $('#add-note').textContent = 'Adding a project works when this page is open in Claude and you are signed in. The maps below work anywhere.';
   }
   drawAdd();
@@ -384,7 +384,7 @@ function showMap(data, mapId) {
   S = { hover: null, pin: null, sel: null, walk: -1, folded: new Set(), typesOff: new Set(), compact: false, zoom: 1, search: '', visible: new Set(), mapId };
   $('#home').hidden = true;
   $('#map').hidden = false;
-  document.title = `${D.title} — Essay Flow`;
+  document.title = `${D.title} — Repoeasy`;
 
   $('#m-title').textContent = D.title;
   const st = D.stats || {};
