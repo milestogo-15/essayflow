@@ -7,7 +7,7 @@ let re = null;
 let observer = null;
 let pending = false;
 
-const SKIP = 'input, textarea, script, style, .term, .tip, button.del, .nm, .ty, .kicker';
+const SKIP = 'input, textarea, script, style, pre, .term, .tip, button.del, .nm, .ty, .kicker';
 // Everyday words that can also be tool or code names: never underline them.
 const COMMON = new Set('just make run runs trusted logs log task tasks state app apps data file files page pages save saves saved fetch label labels computer computers storage network simple cheap set get key keys value values time test tests build user users'.split(' '));
 

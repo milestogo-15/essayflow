@@ -27,27 +27,22 @@
     <header class="home-head">
       <div class="brand">Essay<span>Flow</span></div>
       <p class="tag">Long essays and open-source projects, drawn as friendly maps — so you never lose track of <em>who</em> (or what) is who, or <em>how</em> one step leads to the next. No tech background needed.</p>
-      <p class="tag">Pick a map below to explore it.</p>
+      <p class="tag">Pick a map below to explore it, or make one of your own project.</p>
     </header>
 
-    <section class="card-panel">
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="url" role="tab">Link</button>
-        <button class="tab" data-tab="text" role="tab">Paste text</button>
-      </div>
-      <form id="form-url" class="pane">
-        <input id="in-url" type="url" placeholder="An Aeon essay (aeon.co/essays/…) or a GitHub project (github.com/owner/project)" required />
-        <button class="primary" type="submit">Map it</button>
+    <section class="card-panel" id="add" data-claude="https://claude.ai/artifact/TV2xjAXaMqvqbCNz5F6dim">
+      <h2 class="add-title">Add a GitHub project</h2>
+      <ol id="crumbs" class="crumbs"><li>Pick a project</li><li>Check its size</li><li>Build it step by step</li></ol>
+      <form id="form-add">
+        <label for="in-url">Project link</label>
+        <input id="in-url" autocomplete="off" spellcheck="false" placeholder="github.com/owner/project" />
+        <a id="zip-link" class="zip-link" target="_blank" rel="noopener" hidden></a>
+        <label id="drop" class="drop" for="in-zip"><b id="drop-t"></b><span id="drop-s"></span></label>
+        <input id="in-zip" type="file" accept=".zip,application/zip" />
       </form>
-      <form id="form-text" class="pane" hidden>
-        <div class="row2">
-          <input id="in-title" placeholder="Title" />
-          <input id="in-author" placeholder="Author" />
-        </div>
-        <textarea id="in-text" rows="9" placeholder="Paste the essay. Leave a blank line between paragraphs." required></textarea>
-        <button class="primary" type="submit">Map this text</button>
-      </form>
-      <div id="status" class="status" hidden></div>
+      <div id="stepbox" hidden></div>
+      <div id="status" class="status" role="status" hidden></div>
+      <p id="add-note" class="add-note">Checking the size is free. Building uses your Claude usage. Only you can see the projects you add.</p>
     </section>
 
     <section>
@@ -60,7 +55,7 @@
   <div id="map" class="view" hidden>
     <header class="map-head">
       <div class="map-head-row">
-        <a href="#/" class="back" title="All maps">←</a>
+        <a href="#home" class="back" title="All maps">←</a>
         <div class="titles">
           <h1 id="m-title"></h1>
           <div id="m-byline" class="byline"></div>
@@ -130,6 +125,7 @@
   </div>
 
   <div id="tip" class="tip" hidden></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

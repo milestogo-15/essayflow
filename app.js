@@ -1,6 +1,8 @@
 // Essay Flow — front end. No framework: a small router, a library, and the interactive map.
 import { renderUsecases, stopUsecases, ucKey } from './usecases.js';
 import { ensureGlossary, startGlossary, stopGlossary } from './glossary.js';
+import { addAvailable, openProject, planSteps, newMap, runStep, parseRepo, explainError, MAX_PARTS } from './add.js';
+import { store, progress } from './store.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -23,43 +25,59 @@ const isProject = () => D?.mode === 'project';
 const TL = (t) => (isProject() ? PROJECT_LABEL : TYPE_LABEL)[t];
 const KIND_ICON = { person: '🧑', group: '👥', institution: '🏛️', state: '🏳️', place: '📍', text: '📖', component: '🧩', service: '☁️', data: '🗄️', library: '📚', tool: '🛠️' };
 const typeColor = (t) => `var(--t-${t})`;
-const STORE = 'essayflow.maps';
 // The published showcase is read-only: no building, no key, no model calls.
 const SHOWCASE = document.documentElement.hasAttribute('data-showcase');
 
 /* ================= library ================= */
 
-const saved = () => JSON.parse(localStorage.getItem(STORE) || '{}');
-const save = (id, data) => localStorage.setItem(STORE, JSON.stringify({ ...saved(), [id]: data }));
-const remove = (id) => { const s = saved(); delete s[id]; localStorage.setItem(STORE, JSON.stringify(s)); };
+// Maps a person adds are theirs alone; store.js decides where they are kept.
+const saved = () => store.items;
+const mineReady = store.load();
+const hrefOf = (id) => `#m-${id.startsWith('ex:') ? `ex-${id.slice(3)}` : `my-${id}`}`;
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'essay';
 
 let examples = [];
 async function loadExamples() {
   if (examples.length) return examples;
-  try { examples = await (await fetch('examples/index.json')).json(); } catch { examples = []; }
+  for (let n = 0; n < 3 && !examples.length; n++) {
+    try { const r = await fetch('examples/index.json'); if (r.ok) examples = await r.json(); } catch {}
+    if (!examples.length) await new Promise((ok) => setTimeout(ok, 400 + Math.random() * 800));
+  }
   return examples;
 }
 
 async function getMap(id) {
   if (id.startsWith('ex:')) {
     const ex = (await loadExamples()).find((e) => e.id === id.slice(3));
-    return ex ? (await fetch(`examples/${ex.file}`)).json() : null;
+    if (!ex) return null;
+    for (let n = 0; n < 3; n++) {                              // a dropped connection shouldn't leave a blank page
+      try { const r = await fetch(`examples/${ex.file}`); if (r.ok) return await r.json(); } catch {}
+      await new Promise((ok) => setTimeout(ok, 400 + Math.random() * 800));
+    }
+    return null;
   }
-  return saved()[id] || null;
+  return saved()[id] ? structuredClone(saved()[id]) : null; // a copy, so a build that is still running can't change the open map
 }
 
 /* ================= router ================= */
 
 window.addEventListener('hashchange', route);
 async function route() {
-  const m = location.hash.match(/^#\/map\/(.+)$/);
-  if (m) {
-    const id = decodeURIComponent(m[1]);
-    const data = await getMap(id);
-    if (data) return showMap(data, id);
+  const at = location.hash, m = at.match(/^#m-(ex|my)-(.+)$/), old = at.match(/^#\/map\/(.+)$/); // old: links from the first version
+  if (!m && !old) return showHome();
+  const id = m ? (m[1] === 'ex' ? `ex:${m[2]}` : m[2]) : decodeURIComponent(old[1]);
+  if (!id.startsWith('ex:') && !saved()[id]) {
+    await showHome();                                          // something to look at while the person's maps load
+    setStatus('Opening your map…', true);
+    await mineReady;
+    if (location.hash !== at) return;
+    setStatus('');
   }
-  showHome();
+  const data = await getMap(id);
+  if (location.hash !== at) return;                            // they have moved on
+  if (data) return showMap(data, id);
+  await showHome();
+  setStatus(id.startsWith('ex:') ? 'That map couldn’t be opened. Check your connection and try again.' : 'That map isn’t among your projects. Maps people add are private, so a link to one only works for the person who made it.', false, true);
 }
 
 /* ================= home ================= */
@@ -70,30 +88,46 @@ async function showHome() {
   $('#map').hidden = true;
   $('#home').hidden = false;
   document.title = 'Essay Flow';
-  const lib = $('#library');
+  await drawLibrary();
+}
+async function drawLibrary() {
+  const exs = await loadExamples(), lib = $('#library');
   lib.replaceChildren();
-  const exs = await loadExamples();
-  if (SHOWCASE) $('.card-panel').hidden = true;
-  const mine = SHOWCASE ? [] : Object.entries(saved()).sort((a, b) => (b[1].createdAt || '').localeCompare(a[1].createdAt || ''));
+  const mine = Object.entries(saved()).sort((x, y) => (y[1].createdAt || '').localeCompare(x[1].createdAt || ''));
   for (const [id, d] of mine) lib.append(bookCard(id, d, false));
   for (const e of exs) lib.append(bookCard(`ex:${e.id}`, e, true));
-
-  if (!SHOWCASE && claudeReady === null) {
-    try { claudeReady = (await (await fetch('/api/status')).json()).claude; } catch { claudeReady = false; }
-    $('#form-key').hidden = claudeReady;
-  }
 }
+const redraw = () => { if (!$('#home').hidden) drawLibrary(); if (store.trouble && !stop) setStatus(store.trouble, false, true); drawNote(); };
+mineReady.then(() => {
+  redraw();
+  // The page was reloaded, or updated, in the middle of a build: offer to carry on. Nothing runs until they say so.
+  let id = null;
+  try { id = sessionStorage.getItem('essayflow.building'); sessionStorage.removeItem('essayflow.building'); } catch {}
+  if (id && !B && saved()[id]?.build && canAdd !== false && !location.hash.startsWith('#m-')) { resume(id); setStatus('The page reloaded while this was being built. Finished steps are safe.'); }
+});
+// Coming back to this tab: pick up what other tabs or devices have added.
+let seenAt = Date.now();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !stop && Date.now() - seenAt > 15000) { seenAt = Date.now(); store.load().then(redraw); } });
+function drawNote() { if (canAdd !== false) $('#add-note').textContent = `Checking the size is free. Building uses your Claude usage. ${store.where === 'claude' ? 'Only you can see the projects you add.' : 'Projects you add are kept in this browser, and only you can see them.'}`; }
 
 function bookCard(id, d, isExample) {
   const n = d.nodes?.length ?? d.steps;
-  return h('a', { class: 'book', href: `#/map/${encodeURIComponent(id)}` },
-    (isExample || d.mode === 'project') && h('span', { class: 'badge' }, [isExample && !SHOWCASE && 'Example', d.mode === 'project' && 'Project'].filter(Boolean).join(' · ')),
+  const todo = !isExample && d.build?.steps.some((x) => !x.done && !x.skipped), did = d.build?.steps.filter((x) => x.done || x.skipped).length;
+  return h('a', { class: 'book', href: isExample || n ? hrefOf(id) : null },
+    (isExample || d.mode === 'project') && h('span', { class: 'badge' }, [!isExample && 'Yours', isExample && !SHOWCASE && 'Example', isExample && d.mode === 'project' && 'Project'].filter(Boolean).join(' · ')),
     h('h3', {}, d.title),
     h('div', { class: 'by' }, d.author || ''),
-    h('div', { class: 'meta' }, [n && `${n} steps`, d.cast && (d.mode === 'project' ? `${d.cast.length} parts explained` : `${d.cast.length} people & groups`)].filter(Boolean).join(' · ')),
+    h('div', { class: 'meta' }, [n > 0 && `${n} steps`, d.cast && (d.mode === 'project' ? `${d.cast.length} parts explained` : `${d.cast.length} people & groups`)].filter(Boolean).join(' · ')),
+    todo && h('div', { class: 'meta' }, `Unfinished: ${did} of ${d.build.steps.length} steps done`),
+    todo && h('button', { class: 'ghost small', onclick: (e) => { e.preventDefault(); resume(id); } }, 'Carry on building'),
     !isExample && h('button', {
       class: 'del', title: 'Delete this map',
-      onclick: (e) => { e.preventDefault(); if (confirm(`Delete the map for “${d.title}”?`)) { remove(id); showHome(); } },
+      onclick: (e) => { // two taps: this page can't open a browser dialog
+        e.preventDefault();
+        if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'delete for good?'; return; }
+        if (B?.id === id) { stop?.abort(); B = null; drawAdd(); }
+        store.del(id).then((ok) => { if (!ok) setStatus('That couldn’t be deleted everywhere. Try again when you’re back online.', false, true); }); drawLibrary();
+      },
     }, 'delete'));
 }
 
@@ -104,63 +138,184 @@ function setStatus(msg, busy, err) {
   s.replaceChildren(...(busy ? [h('span', { class: 'spin' })] : []), msg || '');
 }
 
-$$('.tab').forEach((t) => t.addEventListener('click', () => {
-  $$('.tab').forEach((x) => x.classList.toggle('active', x === t));
-  $('#form-url').hidden = t.dataset.tab !== 'url';
-  $('#form-text').hidden = t.dataset.tab !== 'text';
-}));
+/* ================= add a project ================= */
 
-$('#form-key')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const msg = $('#key-msg');
-  msg.className = 'key-msg';
-  msg.textContent = 'Checking the key with OpenRouter…';
-  try {
-    const r = await fetch('/api/key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: $('#in-key').value }) });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error);
-    $('#in-key').value = '';
-    claudeReady = true;
-    $('#form-key').hidden = true;
-    setStatus('Key saved and working. Paste an Aeon link above to map an essay. ☀️');
-  } catch (err) {
-    msg.className = 'key-msg err';
-    msg.textContent = err.message;
-  }
-});
+// Three stages: pick a ZIP, see its size, then build. A build works through a list of steps and saves after each one.
+let B = null;        // { stage: 'size'|'build', project, file, chosen, map, id, going, failed, auto }
+let stop = null;     // AbortController while a step runs
+let canAdd = null;
 
-$('#form-url').addEventListener('submit', (e) => { e.preventDefault(); analyze({ url: $('#in-url').value.trim() }); });
-$('#form-text').addEventListener('submit', (e) => {
-  e.preventDefault();
-  analyze({ title: $('#in-title').value.trim(), author: $('#in-author').value.trim(), text: $('#in-text').value });
-});
+const MAX_MINE = 30; // keeps one person from filling the space everyone shares
 
-let busy = false;
-async function analyze(body) {
-  if (busy) return;
-  busy = true;
-  const t0 = Date.now();
-  const what = /github\.com/i.test(body.url || '') ? 'Reading the project files and drawing the map' : 'Reading the essay and drawing the map';
-  const tick = () => setStatus(`${what}… ${Math.round((Date.now() - t0) / 1000)}s (this can take a few minutes)`, true);
-  tick();
-  const timer = setInterval(tick, 1000);
-  $$('#home button.primary').forEach((b) => (b.disabled = true));
-  try {
-    const r = await fetch('/api/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || 'Something went wrong');
-    const id = slug(data.title);
-    save(id, data);
-    setStatus('');
-    location.hash = `#/map/${encodeURIComponent(id)}`;
-  } catch (err) {
-    setStatus(err.message, false, true);
-  } finally {
-    clearInterval(timer);
-    busy = false;
-    $$('#home button.primary').forEach((b) => (b.disabled = false));
-  }
+const n0 = (n) => n.toLocaleString();
+function drawAdd() {
+  const repo = parseRepo($('#in-url').value), link = $('#zip-link'), at = !B ? 0 : B.stage === 'size' ? 1 : 2;
+  $$('#crumbs li').forEach((li, i) => { li.classList.toggle('now', i === at); li.classList.toggle('past', i < at); });
+  $('#form-add').hidden = canAdd === false || !!B;
+  $('#stepbox').hidden = !B;
+  link.hidden = !repo;
+  if (repo) { link.href = `https://github.com/${repo}/archive/HEAD.zip`; link.textContent = `⬇ Download ${repo} as a ZIP`; }
+  $('#drop-t').textContent = repo ? 'Then drop the ZIP here, or tap to choose it' : 'Drop the project’s ZIP here, or tap to choose it';
+  $('#drop-s').textContent = 'On GitHub, it’s under Code, then Download ZIP.';
+  if (B) $('#stepbox').replaceChildren(...(B.stage === 'size' ? sizeView() : buildView()).filter(Boolean));
 }
+
+/* stage 2: how big is it? */
+const LEVELS = {
+  small: ['🐣', 'Small project', 'Claude can read what matters in one go. Every step runs one after the other.'],
+  medium: ['🐕', 'Medium project', 'Claude follows the main path through the code, so the map won’t cover every file.'],
+  big: ['🐘', 'Big project', 'Too much for one go. Pick the parts you care about, and Claude does them one at a time. You decide when to move on.'],
+};
+function sizeView() {
+  const p = B.project, [icon, name, text] = LEVELS[p.level], steps = planSteps(p, B.chosen), ok = p.level !== 'big' || B.chosen.length;
+  return [
+    h('div', { class: 'size' }, h('span', { class: 'big' }, icon), h('div', {}, h('b', {}, `${p.full}: ${name.toLowerCase()}`), h('p', {}, `${n0(p.files.size)} files, about ${n0(p.total)} lines of main code. ${text}`))),
+    p.level === 'big' && h('fieldset', { class: 'areas' }, h('legend', {}, `Which parts? Pick up to ${MAX_PARTS}.`), p.areas.map((a, i) => {
+      const on = B.chosen.includes(a.id);
+      return h('label', { class: on ? 'on' : '' }, h('input', { type: 'checkbox', id: `area-${i}`, checked: on, disabled: !on && B.chosen.length >= MAX_PARTS,
+        onchange: (e) => { B.chosen = p.areas.map((x) => x.id).filter((id) => (id === a.id ? e.target.checked : B.chosen.includes(id))); drawAdd(); $(`#area-${i}`)?.focus(); } }),
+        h('span', { class: 'an' }, a.name), h('span', { class: 'al' }, `${n0(a.lines)} lines`), h('i', { style: { width: `${Math.max(2, (a.lines / p.areas[0].lines) * 100)}%` } }));
+    })),
+    h('p', { class: 'plan' }, `${steps.length} steps. Each one asks Claude a few times, because it opens files before it answers.`),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'primary', disabled: !ok || !canAdd, onclick: startBuild }, p.level === 'big' ? 'Start with step 1' : 'Create the story'), h('button', { type: 'button', class: 'ghost', onclick: () => { B = null; setStatus(''); drawAdd(); } }, 'Pick another project')),
+  ];
+}
+
+/* stage 3: the list of steps */
+function buildView() {
+  const m = B.map, steps = m.build.steps, next = steps.find((x) => !x.done && !x.skipped), some = m.nodes.length > 0;
+  const left = steps.filter((x) => !x.done && !x.skipped).length;
+  return [
+    h('b', { class: 'btitle' }, m.fullName),
+    h('ol', { class: 'steps' }, steps.map((x) => {
+      const now = B.going === x.id, bad = B.failed?.id === x.id;
+      return h('li', { class: x.done ? 'done' : now ? 'now' : bad ? 'bad' : x.skipped ? 'skip' : '' }, h('span', { class: 'tick' }, x.done ? '✓' : now ? h('span', { class: 'spin' }) : bad ? '!' : ''),
+        h('div', {}, x.label, now && h('small', { id: 'detail' }, 'Starting…'), bad && h('small', {}, B.failed.why), x.skipped && h('small', {}, 'Skipped')));
+    })),
+    h('div', { class: 'acts' },
+      B.going && h('button', { type: 'button', class: 'ghost', onclick: () => stop?.abort() }, 'Stop'),
+      !B.going && next && h('button', { type: 'button', class: 'primary', onclick: () => build(false) }, B.failed ? 'Try this step again' : `Next: ${next.label.charAt(0).toLowerCase()}${next.label.slice(1)}`),
+      !B.going && next && left > 1 && h('button', { type: 'button', class: 'ghost', onclick: () => build(true) }, `Do all ${left} left without stopping`),
+      !B.going && B.failed && next?.optional && h('button', { type: 'button', class: 'ghost', onclick: () => { next.skipped = true; B.failed = null; store.put(B.id, B.map); finishOr(); } }, 'Skip it'),
+      !B.going && some && h('button', { type: 'button', class: next ? 'ghost' : 'primary', onclick: () => { location.hash = hrefOf(B.id); } }, next ? 'See the map so far' : 'Open the map'),
+      !B.going && h('button', { type: 'button', class: 'ghost', onclick: () => { B = null; setStatus(''); drawAdd(); showHome(); } }, next ? 'Finish later' : 'Close')),
+  ];
+}
+
+async function takeZip(f) {
+  if (!f || stop) return;
+  if (!/\.zip$/i.test(f.name)) return setStatus('That isn’t a ZIP. On GitHub, choose Code, then Download ZIP.', false, true);
+  setStatus('Opening the ZIP and counting lines…', true);
+  try {
+    const project = await openProject(f, parseRepo($('#in-url').value));
+    setStatus('');
+    if (B?.stage === 'build' && !B.project) {                  // the ZIP for a build that is being picked up again
+      if (project.full.split('/').pop().toLowerCase() !== B.map.title.toLowerCase()) return setStatus(`That is ${project.full}. This build needs the ZIP for ${B.map.fullName}.`, false, true);
+      B.project = matchProject(project, B.map); B.file = f;
+      store.zipPut(B.id, f);
+    } else B = { stage: 'size', project, file: f, chosen: project.areas.slice(0, 4).map((a) => a.id) };
+    drawAdd();
+  } catch (err) { setStatus(explainError(err), false, true); }
+}
+// A newer ZIP can have other folders: drop chosen parts that are gone.
+function matchProject(project, map) {
+  for (const x of map.build.steps) if (x.area && !x.done && !project.areas.some((a) => a.id === x.area)) x.skipped = true;
+  return project;
+}
+
+async function startBuild() {
+  const job = B;
+  await mineReady;                                             // so the build is kept under the right person
+  if (B !== job) return;
+  if (Object.keys(saved()).length >= MAX_MINE) return setStatus(`You have ${MAX_MINE} projects, which is the most this page keeps for one person. Delete one first.`, false, true);
+  const map = newMap(B.project, planSteps(B.project, B.chosen));
+  const id = `${slug(map.fullName)}-${Math.random().toString(36).slice(2, 8)}`; // unique even if two tabs add the same project at once
+  store.zipPut(id, B.file);
+  B = { stage: 'build', project: B.project, map, id };
+  build(!map.build.big);
+}
+
+// Runs the next step, or all that are left when `auto` is on. A lock keeps a second tab from building the same project.
+const mark = (id) => { try { id ? sessionStorage.setItem('essayflow.building', id) : sessionStorage.removeItem('essayflow.building'); } catch {} };
+async function build(auto) {
+  if (stop || !B) return;
+  const job = B; job.failed = null; setStatus('');
+  stop = new AbortController();                                // claimed at once, so a double click can't start two builds
+  try {
+    await store.only(job.id, async (mine) => {
+      if (!mine) return setStatus('This project is being built in another tab. Carry on there, or close that tab first.', false, true);
+      do { if (!await oneStep(job)) break; } while (auto && B === job && !job.failed);
+    });
+  } finally { stop = null; job.going = null; mark(null); }
+  if (B !== job) return;
+  if (!$('#home').hidden) drawLibrary();
+  finishOr();
+}
+// Takes over a further-on copy that another tab or device has saved. False means the project was deleted there.
+async function catchUp(job) {
+  if (!job.kept) return true;                                  // not saved yet, so nobody else can have it
+  const f = await store.fresh(job.id);
+  if (f.state === 'gone') { B = null; drawAdd(); drawLibrary(); setStatus(`${job.map.fullName} was deleted in another tab, so building has stopped.`); store.zipDel(job.id); return false; }
+  if (f.state === 'ok' && progress(f.map) > progress(job.map)) job.map = f.map;
+  return true;
+}
+async function oneStep(job) {
+  if (!await catchUp(job)) return false;
+  const step = job.map.build.steps.find((x) => !x.done && !x.skipped);
+  if (!step) return false;
+  if (!job.project && !['stories', 'words'].includes(step.id)) {
+    const f = await store.zipGet(job.id);
+    if (f) try { job.project = matchProject(await openProject(f, job.map.fullName.includes('/') ? job.map.fullName : null), job.map); } catch {}
+    if (!job.project) { setTimeout(() => { setStatus(`Drop the ZIP for ${job.map.fullName} here to carry on.`); $('#form-add').hidden = false; }); return false; }
+    if (step.skipped) return true;
+  }
+  if (stop.signal.aborted) return false;
+  job.going = step.id; mark(job.id); drawAdd();
+  try {
+    await runStep(job.map, step, { project: job.project, signal: stop.signal, onDetail: (t) => { const d = $('#detail'); if (d) d.textContent = t; } });
+    if (B !== job || !await catchUp(job)) return false;        // deleted meanwhile
+    const kept = await store.put(job.id, job.map);
+    job.kept = true;
+    if (!kept) setStatus('This couldn’t be saved, so keep the page open until you are done.', false, true);
+    drawNote();
+  } catch (err) { job.failed = { id: step.id, why: explainError(err) }; }
+  job.going = null; if (B === job) drawAdd();
+  return !job.failed;
+}
+function finishOr() {
+  if (!B) return;
+  const steps = B.map.build.steps, open = steps.some((x) => !x.done && !x.skipped);
+  if (!open) {
+    const { id, map } = B;
+    store.put(id, map); store.zipDel(id);
+    B = null; $('#in-url').value = '';
+    if (!$('#home').hidden) location.hash = hrefOf(id);
+  }
+  drawAdd();
+}
+function resume(id) {
+  if (stop) return setStatus('Another project is being built. Stop it first, or wait.', false, true);
+  B = { stage: 'build', project: null, map: structuredClone(saved()[id]), id, kept: true };
+  setStatus(''); drawAdd(); $('#add').scrollIntoView({ behavior: 'smooth' });
+}
+
+$('#in-url').addEventListener('input', drawAdd);
+$('#form-add').addEventListener('submit', (e) => { e.preventDefault(); if (parseRepo($('#in-url').value)) $('#zip-link').focus(); });
+$('#in-zip').addEventListener('change', (e) => { takeZip(e.target.files[0]); e.target.value = ''; });
+['dragenter', 'dragover'].forEach((t) => document.addEventListener(t, (e) => { e.preventDefault(); $('#drop').classList.add('over'); }));
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('#drop').classList.remove('over'); });
+document.addEventListener('drop', (e) => { e.preventDefault(); $('#drop').classList.remove('over'); if (!$('#home').hidden) takeZip(e.dataTransfer.files[0]); });
+addAvailable().then((ok) => {
+  canAdd = ok;
+  if (!ok) {
+    B = null; $('#crumbs').hidden = true;
+    const there = $('#add').dataset.claude;                    // the copy of this page that runs inside Claude
+    if (!window.claude && there) $('#add-note').replaceChildren('Claude reads the code and draws the map, so this part runs inside Claude. You need to be signed in, and it uses your own Claude usage.', h('br'), h('a', { class: 'go-claude', href: there, target: '_blank', rel: 'noopener' }, 'Add a project in Claude ↗'));
+    else $('#add-note').textContent = 'Adding a project works when this page is open in Claude and you are signed in. The maps below work anywhere.';
+  }
+  drawAdd();
+});
+drawAdd();
 
 /* ================= map ================= */
 
@@ -234,8 +389,8 @@ function showMap(data, mapId) {
   $('#m-title').textContent = D.title;
   const st = D.stats || {};
   $('#m-byline').replaceChildren(...(isProject()
-    ? [D.standfirst || '', h('span', {}, ' · ', h('a', { href: D.url, target: '_blank', rel: 'noopener' }, 'view on GitHub ↗')),
-       ` · ${[st.language, st.stars != null && `★ ${st.stars.toLocaleString()}`, st.license, `${D.nodes.length} steps`, `${D.sources?.length || 0} files read`].filter(Boolean).join(' · ')}`]
+    ? [D.standfirst || '', h('span', {}, /^https:/.test(D.url) && ' · ', /^https:/.test(D.url) && h('a', { href: D.url, target: '_blank', rel: 'noopener' }, 'view on GitHub ↗')),
+       ` · ${[st.language, st.stars != null && `★ ${st.stars.toLocaleString()}`, st.license, `${D.nodes.length} steps`, `${D.sources?.length || 0} ${MAP_ID.get(D)?.startsWith('ex:') ? 'files read' : 'code passages'}`].filter(Boolean).join(' · ')}`]
     : [D.author ? `by ${D.author}` : '',
        D.url ? h('span', {}, ' · ', h('a', { href: D.url, target: '_blank', rel: 'noopener' }, 'read the original ↗')) : '',
        ` · ${D.nodes.length} steps · ${D.paragraphs?.length || '?'} paragraphs`]));
@@ -610,8 +765,8 @@ function openDrawer(id) {
     isProject() && n.paras.length > 0 && h('h4', {}, 'In the files'),
     isProject() && n.paras.length > 0 && h('div', { class: 'files' }, n.paras.map((p) => {
       const s = D.sources[p - 1];
-      return h('details', { class: 'file' }, h('summary', {}, '📄 ', s.name, ' ', h('a', { href: s.url, target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'open ↗')),
-        h('pre', {}, s.text.slice(0, 1500) + (s.text.length > 1500 ? '\n…' : '')));
+      return h('details', { class: 'file' }, h('summary', {}, '📄 ', s.name, ' ', s.url && h('a', { href: s.url, target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'open ↗')),
+        h('pre', {}, s.text.slice(0, 3000) + (s.text.length > 3000 ? '\n…' : '')));
     })),
     !isProject() && n.paras.length > 0 && paras.length > 0 && h('details', { class: 'src', open: true },
       h('summary', {}, h('h4', { style: { display: 'inline' } }, `In the essay (¶${n.paras.join(', ')})`)),
@@ -658,8 +813,8 @@ const MAP_ID = new WeakMap();
 function saveMap(d) {
   const id = MAP_ID.get(d);
   if (!id) return;
-  if (id.startsWith('ex:')) localStorage.setItem(`essayflow.gloss.${id}`, JSON.stringify({ glossary: d.glossary, glossaryFor: d.glossaryFor }));
-  else save(id, d);
+  if (id.startsWith('ex:')) { try { localStorage.setItem(`essayflow.gloss.${id}`, JSON.stringify({ glossary: d.glossary, glossaryFor: d.glossaryFor })); } catch {} }
+  else store.put(id, d);
 }
 
 function setView(v) {
@@ -683,6 +838,11 @@ function setView(v) {
     if (S.walk >= 0) stopWalk();
     renderArch();
   } else requestAnimationFrame(drawEdges);
+  // The first time a wide view is shown, start in its middle (it can't be measured while hidden).
+  if (!(S.centred ||= new Set()).has(v)) {
+    S.centred.add(v);
+    requestAnimationFrame(() => { const c = v === 'arch' ? $('#arch') : $('#canvas'); c.scrollLeft = Math.max(0, (c.scrollWidth - c.clientWidth) / 2); });
+  }
 }
 
 function renderArch() {
